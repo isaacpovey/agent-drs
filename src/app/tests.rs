@@ -286,6 +286,19 @@ fn a_second_overturn_does_not_wait_for_the_first(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_message_that_arrives_does_not_hide_one_that_did_not(cx: &mut TestAppContext) {
+    let mut shown = show(cx);
+    stand_in_for_t3(shown.home.path(), "! grep -q re-syncs");
+    shown.press("cmd-backspace");
+    shown.press("down");
+    shown.press("cmd-backspace");
+    let page = shown.page.clone();
+    let problem = page.read_with(shown.cx, |page, cx| page.desk.read(cx).problem.clone());
+    assert!(problem.is_some());
+    assert_eq!(shown.decided().len(), 1);
+}
+
+#[gpui::test]
 fn upholding_from_the_note_field_never_overturns(cx: &mut TestAppContext) {
     let mut shown = show(cx);
     shown.write_note("Use a delayed event");

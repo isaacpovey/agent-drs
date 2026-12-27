@@ -186,7 +186,11 @@ impl Desk {
         }
         let note = (!note.is_empty()).then_some(note);
         let saved = self.store.decide(decision, (Verdict::Overturned, note));
-        self.finish(saved, cx);
+        if let Err(error) = saved {
+            self.problem = Some(error.to_string());
+        }
+        // An earlier problem stays, as it can be about another message.
+        cx.notify();
     }
 
     pub fn open_thread(&mut self, piece: &ThreadId, cx: &mut Context<Self>) {

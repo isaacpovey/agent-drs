@@ -54,6 +54,14 @@ fn reviewed(findings: Vec<Finding>) -> Review {
 }
 
 fn finish(store: &mut Store, piece: &Piece, review: Option<&Review>) -> Result {
+    finish_at(store, (piece, OffsetDateTime::UNIX_EPOCH), review)
+}
+
+fn finish_at(
+    store: &mut Store,
+    (piece, at): (&Piece, OffsetDateTime),
+    review: Option<&Review>,
+) -> Result {
     let stretch = Stretch {
         thread: piece.root.id.clone(),
         after: Ordinal(-1),
@@ -63,7 +71,7 @@ fn finish(store: &mut Store, piece: &Piece, review: Option<&Review>) -> Result {
     store.finish(&Ended {
         piece,
         stretches: &[stretch],
-        at: OffsetDateTime::UNIX_EPOCH,
+        at,
         vendor: Vendor::Codex,
         review,
     })?;
@@ -152,7 +160,9 @@ fn work_that_nobody_would_read_stays_until_it_is_seen() -> Result {
     let outcomes: Vec<_> = open.iter().map(|it| it.outcome).collect();
     assert_eq!(outcomes, [Outcome::Refused]);
 
-    finish(&mut shelf.store, &work, Some(&reviewed(Vec::new())))?;
+    let later = OffsetDateTime::UNIX_EPOCH + Duration::from_hours(1);
+    let empty = reviewed(Vec::new());
+    finish_at(&mut shelf.store, (&work, later), Some(&empty))?;
     let open = shelf.store.pieces(&filter(Show::Open))?;
     assert_eq!(open.len(), 1, "a later review does not hide it");
 

@@ -31,7 +31,7 @@ const SECRETS: [(&str, &str); 9] = [
     (r"eyJ[A-Za-z0-9_\-]{20,}[A-Za-z0-9_.\-]*", "<jwt>"),
     (r"(?i)(bearer|bot)\s+[A-Za-z0-9_\-.=]{20,}", "${1} <secret>"),
     (
-        r#"(?i)(authorization["']?\s*[:=]\s*["']?basic)\s+[A-Za-z0-9+/=]{8,}"#,
+        r#"(?i)(authorization\\*["']?\s*[:=]\s*\\*["']?basic)\s+[A-Za-z0-9+/=]{8,}"#,
         "${1} <secret>",
     ),
     (r"://[^/\s:@]+:[^@\s/]+@", "://<cred>@"),
@@ -99,6 +99,10 @@ mod tests {
             (
                 "Authorization: Basic dXNlcjpodW50ZXIyMg==",
                 "Authorization: Basic <secret>",
+            ),
+            (
+                r#"\"Authorization\":\"Basic dXNlcjpodW50ZXIyMg==\""#,
+                r#"\"Authorization\":\"Basic <secret>\""#,
             ),
             ("a basic configuration", "a basic configuration"),
             ("the token bucket is full", "the token bucket is full"),
