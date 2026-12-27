@@ -1,0 +1,20 @@
+Agent DRS
+Copyright (C) 2026 The Agent DRS authors
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. It comes with no warranty. See LICENSE.
+
+The theme, icons and components in src/ui are adapted from DataWicket
+(https://github.com/isaacpovey/datawicket), Copyright (C) 2026 The DataWicket
+authors, used under GPL-3.0-or-later.
+
+The interface uses one bundled font under the SIL Open Font License 1.1: Inter,
+Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter),
+see licenses/Inter-OFL.txt.
+
+Most icons come from Lucide (https://lucide.dev), used under the ISC licence and,
+for those that come from Feather, the MIT licence.
+
+Agent DRS is not affiliated with or endorsed by T3 Code, OpenAI or Anthropic.

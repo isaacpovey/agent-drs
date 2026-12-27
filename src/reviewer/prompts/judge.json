@@ -1,0 +1,74 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "items"
+  ],
+  "properties": {
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ids",
+          "line",
+          "detail",
+          "topic",
+          "kind",
+          "settled",
+          "state",
+          "score"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "line": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B",
+              "C",
+              "D",
+              "E",
+              "F"
+            ]
+          },
+          "settled": {
+            "type": "string",
+            "enum": [
+              "human",
+              "partly",
+              "no"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "asked",
+              "proposed",
+              "done",
+              "replaced"
+            ]
+          },
+          "score": {
+            "type": "integer"
+          }
+        }
+      }
+    }
+  }
+}
