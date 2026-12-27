@@ -152,6 +152,10 @@ fn work_that_nobody_would_read_stays_until_it_is_seen() -> Result {
     let outcomes: Vec<_> = open.iter().map(|it| it.outcome).collect();
     assert_eq!(outcomes, [Outcome::Refused]);
 
+    finish(&mut shelf.store, &work, Some(&reviewed(Vec::new())))?;
+    let open = shelf.store.pieces(&filter(Show::Open))?;
+    assert_eq!(open.len(), 1, "a later review does not hide it");
+
     shelf.store.see_refusal(&work.root.id)?;
     assert!(shelf.store.pieces(&filter(Show::Open))?.is_empty());
     assert_eq!(shelf.store.pieces(&filter(Show::Everything))?.len(), 1);

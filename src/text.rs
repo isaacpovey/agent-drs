@@ -21,18 +21,22 @@ pub fn last_chars(text: &str, most: usize) -> &str {
     start.map_or("", |(start, _)| &text[start..])
 }
 
-const SECRETS: [(&str, &str); 8] = [
+const SECRETS: [(&str, &str); 9] = [
     (r"(?s)-----BEGIN.*?-----END[^\n]*", "<key>"),
     (
-        r"\b(sk|rk|pk|ghp|gho|ghs|github_pat|xox[abprs]|glpat|vck|fw)[-_][A-Za-z0-9_\-]{12,}",
+        r"\b(sk|rk|pk|ghp|gho|ghs|github_pat|ghu|ghr|xox[abprs]|glpat|vck|fw|hf|npm|lin_api|lin_oauth)[-_][A-Za-z0-9_\-]{12,}",
         "<secret>",
     ),
     (r"\b(AKIA|ASIA)[A-Z0-9]{16}\b", "<secret>"),
     (r"eyJ[A-Za-z0-9_\-]{20,}[A-Za-z0-9_.\-]*", "<jwt>"),
     (r"(?i)(bearer|bot)\s+[A-Za-z0-9_\-.=]{20,}", "${1} <secret>"),
+    (
+        r#"(?i)(authorization["']?\s*[:=]\s*["']?basic)\s+[A-Za-z0-9+/=]{8,}"#,
+        "${1} <secret>",
+    ),
     (r"://[^/\s:@]+:[^@\s/]+@", "://<cred>@"),
     (
-        r#"(?i)(password|passwd|secret|token|api[_-]?key)(["']?\s*[=:]\s*["']?)[^\s"',;$]{8,}"#,
+        r#"(?i)(password|passwd|secret|token|(?:api|access|private|secret)[_-]?key)(\\*["']?\s*[=:]\s*\\*["']?)[^\s"',;$\\]{8,}"#,
         "${1}${2}<secret>",
     ),
     (r"[\w.+-]+@[\w-]+\.[\w.]+", "<email>"),
@@ -83,6 +87,20 @@ mod tests {
                 "Authorization: Bearer abcdefghijklmnopqrstuvwxyz",
                 "Authorization: Bearer <secret>",
             ),
+            (
+                "AWS_SECRET_ACCESS_KEY=abc/defgh+123",
+                "AWS_SECRET_ACCESS_KEY=<secret>",
+            ),
+            (
+                r#"{\"apiKey\": \"abcdefgh123\"}"#,
+                r#"{\"apiKey\": \"<secret>\"}"#,
+            ),
+            ("lin_api_abcdefghijkl1234", "<secret>"),
+            (
+                "Authorization: Basic dXNlcjpodW50ZXIyMg==",
+                "Authorization: Basic <secret>",
+            ),
+            ("a basic configuration", "a basic configuration"),
             ("the token bucket is full", "the token bucket is full"),
         ] {
             assert_eq!(redactor.redact(text), expected);

@@ -38,7 +38,7 @@ pub struct Listed {
     pub ticket: Option<String>,
     pub at: OffsetDateTime,
     pub decisions: usize,
-    /// How the last review ended.
+    /// How the last review ended, or that one was refused and nobody has seen it.
     pub outcome: Outcome,
 }
 
@@ -67,7 +67,8 @@ const PIECES: &str = concat!(
        (select count(*) from decisions d where d.piece = p.root and ",
     shown!(),
     ") as decisions,
-       (select outcome from reviews where piece = p.root order by id desc limit 1) as outcome
+       (select outcome from reviews where piece = p.root
+        order by outcome = 'refused' desc, id desc limit 1) as outcome
      from pieces p join reviews r on r.piece = p.root
      where :project is null or p.project = :project
      group by p.root

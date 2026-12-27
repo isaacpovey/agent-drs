@@ -34,10 +34,11 @@ const MESSAGES: &str = "
     order by created_at";
 
 impl Records {
+    /// Without secrets. They have to go before anything is shortened, while they are whole.
     pub fn messages(
         &self,
         thread: &ThreadId,
-        until: OffsetDateTime,
+        (until, redactor): (OffsetDateTime, &Redactor),
     ) -> Result<Vec<Message>, T3Error> {
         let mut query = self.connection.prepare_cached(MESSAGES)?;
         let rows = query.query_map(params![thread, time_text(until)?], |row| {
@@ -48,7 +49,7 @@ impl Records {
                     ("user", _) => Author::OtherAgent,
                     _ => Author::Agent,
                 },
-                text: row.get(2)?,
+                text: redactor.redact(row.get_ref(2)?.as_str()?),
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -56,7 +57,7 @@ impl Records {
 }
 
 /// What people asked for in the thread, as the judge gets it.
-pub fn conversation(messages: &[Message], redactor: &Redactor) -> String {
+pub fn conversation(messages: &[Message]) -> String {
     let mut parts: Vec<String> = Vec::new();
     let mut before: Option<&str> = None;
     for message in messages.iter().filter(|message| !message.text.is_empty()) {
@@ -81,7 +82,7 @@ pub fn conversation(messages: &[Message], redactor: &Redactor) -> String {
         .max(FIRST_MESSAGES);
     let (first, last) = (parts.iter().take(FIRST_MESSAGES), parts.iter().skip(later));
     let kept: Vec<&str> = first.chain(last).map(String::as_str).collect();
-    redactor.redact(&kept.join("\n\n"))
+    kept.join("\n\n")
 }
 
 #[cfg(test)]
@@ -97,15 +98,12 @@ mod tests {
 
     #[test]
     fn a_short_reply_comes_with_what_it_answers() {
-        let shown = conversation(
-            &[
-                message(Author::Human, "Build the export"),
-                message(Author::Agent, "Shall I use a queue?"),
-                message(Author::Human, "yes"),
-                message(Author::OtherAgent, "Carry on"),
-            ],
-            &Redactor::new().unwrap(),
-        );
+        let shown = conversation(&[
+            message(Author::Human, "Build the export"),
+            message(Author::Agent, "Shall I use a queue?"),
+            message(Author::Human, "yes"),
+            message(Author::OtherAgent, "Carry on"),
+        ]);
         assert_eq!(
             shown,
             "<HUMAN>\nBuild the export\n\n\
@@ -120,7 +118,7 @@ mod tests {
         let messages: Vec<_> = (0..40)
             .map(|number| message(Author::Human, &format!("message {number}.")))
             .collect();
-        let shown = conversation(&messages, &Redactor::new().unwrap());
+        let shown = conversation(&messages);
         assert_eq!(
             shown.matches("<HUMAN>").count(),
             FIRST_MESSAGES + LAST_MESSAGES

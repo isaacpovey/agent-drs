@@ -86,7 +86,11 @@ const ENTRIES: &str = "
     order by ordinal";
 
 impl Records {
-    pub fn entries(&self, stretch: &Stretch) -> Result<Vec<Entry>, T3Error> {
+    /// Without secrets. They have to go before anything is shortened, while they are whole.
+    pub fn entries(
+        &self,
+        (stretch, redactor): (&Stretch, &Redactor),
+    ) -> Result<Vec<Entry>, T3Error> {
         let mut query = self.connection.prepare_cached(ENTRIES)?;
         let rows = query.query_map(
             named_params! {
@@ -116,7 +120,7 @@ impl Records {
                 kind,
                 turn,
                 at,
-                text,
+                text: redactor.redact(&text),
             }))
         });
         entries.filter_map(Result::transpose).collect()
@@ -148,13 +152,9 @@ fn entry_text(kind: EntryKind, payload: Payload) -> Option<String> {
 
 /// Packs the entries of each turn into as few segments as fit, in order. A reader that gets
 /// several turns at once finds about half of their decisions.
-pub fn segments(entries: &[Entry], redactor: &Redactor) -> Vec<Segment> {
+pub fn segments(entries: &[Entry]) -> Vec<Segment> {
     let turns = entries.chunk_by(|one, next| one.turn == next.turn);
-    let redacted = turns.flat_map(pack).map(|(_, segment)| Segment {
-        text: redactor.redact(&segment.text),
-        ..segment
-    });
-    redacted.collect()
+    turns.flat_map(pack).map(|(_, segment)| segment).collect()
 }
 
 /// Each segment with its size in characters.
@@ -190,12 +190,11 @@ mod tests {
 
     #[test]
     fn packs_a_turn_until_a_segment_is_full() {
-        let redactor = Redactor::new().unwrap();
         let entries: Vec<_> = (0..14)
             .map(|_| entry("first", "x".repeat(5_900)))
             .chain([entry("second", "x".to_owned())])
             .collect();
-        let sizes: Vec<_> = segments(&entries, &redactor)
+        let sizes: Vec<_> = segments(&entries)
             .iter()
             .map(|segment| segment.text.matches("[reasoning]").count())
             .collect();

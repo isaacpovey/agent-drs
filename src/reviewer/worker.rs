@@ -10,11 +10,14 @@ use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use thiserror::Error;
 use time::OffsetDateTime;
 
-use super::{Assignment, Due, Review, ReviewError, Reviewer, due, due::finished};
+use super::{
+    Assignment, Due, Review, ReviewError, Reviewer, due,
+    due::{Waiting, finished},
+};
 use crate::{
     model::{AskError, Percent, Room},
     store::{Ended, IS_REVIEWING, Store, StoreError, Vendor},
-    t3::{Piece, Records, Stretch, T3Error, T3Folder, ThreadId, Written, pieces},
+    t3::{Piece, Records, Stretch, T3Error, T3Folder, ThreadId, pieces},
 };
 
 /// Agents write many times a second. One look covers everything written in this time.
@@ -33,6 +36,8 @@ pub enum WorkerError {
     Ask(#[from] AskError),
     #[error("T3 Code's folder could not be watched")]
     Watch(#[from] notify::Error),
+    #[error("{used} of the limit is used")]
+    NoRoom { used: Percent },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,8 +153,7 @@ impl Worker {
 
     /// Reviews what is due, and says when to look again if nothing is written before.
     fn look(&mut self) -> Result<Option<OffsetDateTime>, WorkerError> {
-        if !self.books.store.setting(IS_REVIEWING)?.unwrap_or(true) {
-            self.say(Status::SwitchedOff);
+        if self.is_switched_off()? {
             return Ok(None);
         }
         let found = self.find(&self.t3.records()?)?;
@@ -159,6 +163,9 @@ impl Worker {
         };
         let mut waiting = found.due;
         while !waiting.is_empty() {
+            if self.is_switched_off()? {
+                return Ok(None);
+            }
             let batch = waiting.split_off(waiting.len().saturating_sub(AT_ONCE));
             self.say(Status::Reviewing {
                 pieces: waiting.len() + batch.len(),
@@ -168,6 +175,14 @@ impl Worker {
         }
         self.say(later.status);
         Ok(later.again)
+    }
+
+    fn is_switched_off(&self) -> Result<bool, WorkerError> {
+        let is_off = !self.books.store.setting(IS_REVIEWING)?.unwrap_or(true);
+        if is_off {
+            self.say(Status::SwitchedOff);
+        }
+        Ok(is_off)
     }
 
     fn find(&self, records: &Records) -> Result<Found, WorkerError> {
@@ -186,14 +201,13 @@ impl Worker {
                 found.next = earliest(found.next, *again);
                 continue;
             }
-            let stretches = self.stretches(&piece, records)?;
-            let written = stretches.iter().flat_map(|(_, written)| written);
-            match due(written, now) {
+            let (stretches, waiting) = self.stretches(&piece, records)?;
+            match due(waiting, now) {
                 Due::Nothing => {}
                 Due::At(at) => found.next = earliest(found.next, at),
                 Due::Now => found.due.push(Assignment {
                     shown: self.books.store.findings(&piece.root.id)?,
-                    stretches: stretches.into_iter().map(|(stretch, _)| stretch).collect(),
+                    stretches,
                     piece,
                     until: now,
                 }),
@@ -207,20 +221,23 @@ impl Worker {
         &self,
         piece: &Piece,
         records: &Records,
-    ) -> Result<Vec<(Stretch, Vec<Written>)>, WorkerError> {
+    ) -> Result<(Vec<Stretch>, Waiting), WorkerError> {
         let mut stretches = Vec::new();
+        let mut waiting = Waiting::default();
         for thread in piece.threads().filter(|it| it.updated_at >= self.since) {
             let after = self.books.store.reviewed(&thread.id)?;
             let written = records.written(&thread.id, (after, self.since))?;
             if written.is_empty() {
                 continue;
             }
+            waiting.last = waiting.last.max(written.iter().map(|it| it.at).max());
             let is_running =
                 records.is_running(&piece.root.id)? || records.is_running(&thread.id)?;
             let written = match is_running {
-                true => finished(&written).to_vec(),
-                false => written,
+                true => finished(&written),
+                false => &written,
             };
+            waiting.size += written.iter().map(|it| it.size).sum::<usize>();
             let Some(through) = written.last().map(|it| it.ordinal) else {
                 continue;
             };
@@ -230,9 +247,9 @@ impl Worker {
                 through,
                 since: self.since,
             };
-            stretches.push((stretch, written));
+            stretches.push(stretch);
         }
-        Ok(stretches)
+        Ok((stretches, waiting))
     }
 
     /// Leaves out what is for a provider without room.

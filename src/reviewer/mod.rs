@@ -85,8 +85,8 @@ impl Reviewer {
         let mut segments = Vec::new();
         let mut said = Vec::new();
         for stretch in stretches {
-            let entries = records.entries(stretch)?;
-            segments.extend(t3::segments(&entries, redactor));
+            let entries = records.entries((stretch, redactor))?;
+            segments.extend(t3::segments(&entries));
             if stretch.thread == piece.root.id {
                 let messages = entries.into_iter();
                 let messages = messages.filter(|entry| entry.kind == EntryKind::AssistantMessage);
@@ -94,14 +94,14 @@ impl Reviewer {
             }
         }
         segments.sort_by_key(|segment| segment.at);
-        let messages = records.messages(&piece.root.id, *until)?;
+        let messages = records.messages(&piece.root.id, (*until, redactor))?;
         let tickets = records.tickets(&piece.root, (&messages, *until, redactor))?;
         let model = self.model(vendor);
         let raw = reader::read(&segments, model)?;
         let material = Material {
             tickets: &tickets,
-            conversation: t3::conversation(&messages, redactor),
-            said: redactor.redact(&said_to_the_human(&said)),
+            conversation: t3::conversation(&messages),
+            said: said_to_the_human(&said),
         };
         let findings = judge::judge((&material, &raw, shown), model)?;
         Ok(Review {

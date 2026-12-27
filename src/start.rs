@@ -11,7 +11,7 @@ use std::{
 
 use agent_drs::{
     model::{Claude, Codex, Tools},
-    replay::Replay,
+    replay::{Replay, Shelves},
     reviewer::{Books, Nudge, Reviewer, Status, Worker, WorkerError, watch},
     store::{APPEARANCE, CODEX_CEILING, Store, StoreError, USUAL_CODEX_CEILING},
     t3::{T3Error, T3Folder, Threads, parse_time},
@@ -29,6 +29,8 @@ use crate::{
 
 /// How far back the first review looks, so that there is something to see on the first day.
 const FIRST_REVIEW: Duration = Duration::from_hours(24);
+
+const OWN_REVIEWS: &str = "reviews.sqlite";
 
 #[derive(Debug, Error)]
 pub enum AppError {
@@ -50,6 +52,10 @@ pub enum AppError {
     T3(#[from] T3Error),
     #[error(transparent)]
     Worker(#[from] WorkerError),
+}
+
+fn ceiling(own: &Store) -> Result<u8, StoreError> {
+    Ok(own.setting(CODEX_CEILING)?.unwrap_or(USUAL_CODEX_CEILING))
 }
 
 /// Where everything is on this Mac.
@@ -99,7 +105,11 @@ impl Start {
     }
 
     pub fn replay(&self, (from, to): (&str, &str), file: &str) -> Result<(), AppError> {
-        let codex = Arc::new(Codex::new(self.tools.clone(), USUAL_CODEX_CEILING));
+        let shelves = Shelves {
+            reviews: Store::open(Path::new(file))?,
+            own: Store::open(&self.folder.join(OWN_REVIEWS))?,
+        };
+        let codex = Arc::new(Codex::new(self.tools.clone(), ceiling(&shelves.own)?));
         let replay = Replay {
             t3: T3Folder::in_home(&self.home),
             reviewer: self.reviewer(codex)?,
@@ -107,7 +117,7 @@ impl Start {
             to: parse_time(to)?,
         };
         let mut output = io::stdout().lock();
-        for piece in replay.run(Store::open(Path::new(file))?)? {
+        for piece in replay.run(shelves)? {
             writeln!(output, "{piece:?}")?;
         }
         Ok(())
@@ -189,10 +199,9 @@ impl Start {
             TryLockError::WouldBlock => AppError::AlreadyRunning,
             TryLockError::Error(error) => AppError::Files(error),
         })?;
-        let file = self.folder.join("reviews.sqlite");
+        let file = self.folder.join(OWN_REVIEWS);
         let store = Store::open(&file)?;
-        let ceiling = store.setting(CODEX_CEILING)?.unwrap_or(USUAL_CODEX_CEILING);
-        let codex = Arc::new(Codex::new(self.tools.clone(), ceiling));
+        let codex = Arc::new(Codex::new(self.tools.clone(), ceiling(&store)?));
         let t3 = T3Folder::in_home(&self.home);
         let (nudges, nudged) = mpsc::channel::<Nudge>();
         let watcher = watch(t3.path(), nudges.clone())?;

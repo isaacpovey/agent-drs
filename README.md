@@ -65,7 +65,7 @@ cargo run --release -- replay 2026-03-02T00:00:00Z 2026-03-03T00:00:00Z day.sqli
 cargo run --release -- show day.sqlite
 ```
 
-`replay` reviews what happened in that time as if the app had been running, and saves it apart from your own reviews. It uses your Codex limit. `show` opens the result without reviewing anything new.
+`replay` reviews what happened in that time as if the app had been running, and saves it apart from your own reviews. It uses the same subscriptions and stops at the same limits. What Codex refused before goes to Claude here too. `show` opens the result without reviewing anything new.
 
 ## Licence
 

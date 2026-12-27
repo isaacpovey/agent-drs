@@ -176,10 +176,11 @@ fn answer(output: &process::Output) -> Result<String, AskError> {
             "error" => event.message.clone(),
             _ => None,
         });
+    let has_failed = events.iter().any(|event| event.kind == "turn.failed");
     let items = events.into_iter().rev().filter_map(|event| event.item);
     let mut said = items.filter(|item| item.kind == "agent_message");
     match said.next().and_then(|item| item.text) {
-        Some(text) if !text.is_empty() => Ok(text),
+        Some(text) if !text.is_empty() && !has_failed => Ok(text),
         Some(_) | None => Err(failure(error.as_deref().unwrap_or(output.stderr.trim()))),
     }
 }
@@ -251,6 +252,15 @@ mod tests {
     fn a_flagged_turn_is_a_block() {
         let said = output(
             r#"{"type":"turn.failed","error":{"message":"This content was flagged for possible risk."}}"#,
+        );
+        assert!(matches!(answer(&said), Err(AskError::Blocked)));
+    }
+
+    #[test]
+    fn a_turn_that_failed_after_a_message_has_no_answer() {
+        let said = output(
+            r#"{"type":"item.completed","item":{"id":"0","type":"agent_message","text":"{\"decisions\":[]}"}}
+{"type":"turn.failed","error":{"message":"This content was flagged for possible risk."}}"#,
         );
         assert!(matches!(answer(&said), Err(AskError::Blocked)));
     }

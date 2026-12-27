@@ -240,6 +240,52 @@ fn a_decision_stays_open_when_the_agent_was_not_told(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn keys_only_answer_what_is_on_screen(cx: &mut TestAppContext) {
+    let mut shown = show(cx);
+    let page = shown.page.clone();
+    page.update(shown.cx, |page, cx| page.go_to(View::Settings, cx));
+    shown.press("cmd-backspace");
+    shown.press("cmd-enter");
+    shown.press("shift-cmd-enter");
+    assert!(!shown.home.path().join("sent").exists());
+    assert_eq!(shown.decided(), []);
+
+    page.update(shown.cx, |page, cx| {
+        page.go_to(View::Reviews(Show::Open), cx);
+        page.lower = Lower::Shown;
+        let small = page.shown().into_iter().find(|it| it.finding.score == 40);
+        page.select(small.map(|it| it.id), cx);
+        page.lower = Lower::Hidden;
+        page.load(cx);
+    });
+    assert_eq!(
+        shown.selected().as_deref(),
+        Some("Hourly job re-syncs every order")
+    );
+}
+
+#[gpui::test]
+fn a_second_overturn_does_not_wait_for_the_first(cx: &mut TestAppContext) {
+    let mut shown = show(cx);
+    stand_in_for_t3(shown.home.path(), "cat >> sent");
+    let page = shown.page.clone();
+    shown.cx.update(|window, cx| {
+        page.update(cx, |page, cx| {
+            page.overturn(window, cx);
+            page.answer(Verdict::Upheld, cx);
+            let second = page.shown().get(1).map(|it| it.id);
+            page.select(second, cx);
+            page.overturn(window, cx);
+        });
+    });
+    shown.cx.run_until_parked();
+    let sent = fs::read_to_string(shown.home.path().join("sent")).unwrap();
+    assert_eq!(sent.matches("I overturned").count(), 2);
+    let verdicts: Vec<_> = shown.decided().into_iter().map(|it| it.1).collect();
+    assert_eq!(verdicts, [Some(Verdict::Overturned); 2]);
+}
+
+#[gpui::test]
 fn upholding_from_the_note_field_never_overturns(cx: &mut TestAppContext) {
     let mut shown = show(cx);
     shown.write_note("Use a delayed event");

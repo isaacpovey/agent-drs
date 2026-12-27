@@ -2,12 +2,14 @@ use std::{
     env,
     ffi::OsString,
     io::{self, Read, Write},
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     thread,
     time::Duration,
 };
 
+use rustix::process::{Pid, Signal, kill_process_group};
 use thiserror::Error;
 use wait_timeout::ChildExt;
 
@@ -79,6 +81,7 @@ pub fn run(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .process_group(0)
         .spawn()
         .map_err(|error| ProcessError::NotStarted(name.clone(), error))?;
     let (stdin, stdout, stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
@@ -91,7 +94,9 @@ pub fn run(
         let stderr = scope.spawn(move || read_all(stderr));
         let ended = child.wait_timeout(time_limit).map_err(broken)?;
         if ended.is_none() {
-            child.kill().map_err(broken)?;
+            // Some tools are a script around the real one, which would go on without it.
+            kill_process_group(Pid::from_child(&child), Signal::KILL)
+                .map_err(|error| broken(error.into()))?;
             child.wait().map_err(broken)?;
             return Err(ProcessError::TookTooLong(name.clone()));
         }
@@ -118,6 +123,8 @@ fn joined(read: thread::Result<io::Result<String>>) -> io::Result<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
 
     #[test]
@@ -128,9 +135,11 @@ mod tests {
 
     #[test]
     fn stops_a_tool_that_takes_too_long() {
-        let mut command = Command::new("sleep");
-        command.arg("30");
-        let ended = run(command, ("", Duration::from_millis(50)));
+        let mut command = Command::new("sh");
+        command.args(["-c", "sleep 30; echo done"]);
+        let start = Instant::now();
+        let ended = run(command, ("", Duration::from_millis(300)));
         assert!(matches!(ended, Err(ProcessError::TookTooLong(_))));
+        assert!(start.elapsed() < Duration::from_secs(10));
     }
 }

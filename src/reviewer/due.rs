@@ -16,14 +16,21 @@ pub enum Due {
     Now,
 }
 
-/// When what is written in a piece of work should be reviewed.
-pub fn due<'a>(written: impl IntoIterator<Item = &'a Written>, now: OffsetDateTime) -> Due {
-    let (size, last) = written.into_iter().fold((0, None), |(size, last), it| {
-        (size + it.size, last.max(Some(it.at)))
-    });
+/// What was written in a piece of work since its last review.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Waiting {
+    /// Of what can be reviewed now.
+    pub size: usize,
+    /// When anything last happened, also in a step that still runs.
+    pub last: Option<OffsetDateTime>,
+}
+
+/// When what is waiting should be reviewed.
+pub fn due(waiting: Waiting, now: OffsetDateTime) -> Due {
+    let last = waiting.last.filter(|_| waiting.size > 0);
     match last.map(|last| last + QUIET) {
         None => Due::Nothing,
-        Some(quiet) if quiet <= now || size >= MOST_WAITING => Due::Now,
+        Some(quiet) if quiet <= now || waiting.size >= MOST_WAITING => Due::Now,
         Some(quiet) => Due::At(quiet),
     }
 }
@@ -69,13 +76,14 @@ mod tests {
     fn waits_for_quiet_unless_too_much_is_waiting() {
         let now = OffsetDateTime::UNIX_EPOCH + time::Duration::minutes(30);
         let later = OffsetDateTime::UNIX_EPOCH + time::Duration::minutes(35);
-        for (items, expected) in [
-            (vec![], Due::Nothing),
-            (vec![written(5, 10), written(20, 10)], Due::Now),
-            (vec![written(5, 10), written(25, 10)], Due::At(later)),
-            (vec![written(5, MOST_WAITING), written(25, 10)], Due::Now),
+        for (size, minute, expected) in [
+            (0, 5, Due::Nothing),
+            (10, 20, Due::Now),
+            (10, 25, Due::At(later)),
+            (MOST_WAITING, 25, Due::Now),
         ] {
-            assert_eq!(due(&items, now), expected);
+            let last = Some(written(minute, 0).at);
+            assert_eq!(due(Waiting { size, last }, now), expected);
         }
     }
 

@@ -36,7 +36,12 @@ pub fn judge(
 ) -> Result<Vec<Finding>, AskError> {
     let mut shown = shown.to_vec();
     let before = shown.len();
-    let mut batches = raw.chunks(BATCH).peekable();
+    let mut batches: Vec<&[String]> = raw.chunks(BATCH).collect();
+    if batches.is_empty() && !material.said.is_empty() {
+        // The first reader can miss what the agent only says at the end.
+        batches.push(&[]);
+    }
+    let mut batches = batches.into_iter().peekable();
     while let Some(batch) = batches.next() {
         // It may conclude something about any of the decisions, so it goes with the last ones.
         let said = batches.peek().is_none().then_some(material.said.as_str());
@@ -76,12 +81,11 @@ fn question(
     let said = said
         .filter(|said| !said.is_empty())
         .map(|said| format!("\n\n# What the agent wrote to the human in this stretch\n{said}"));
-    let numbered = lines(
-        batch
-            .iter()
-            .enumerate()
-            .map(|(at, it)| format!("{at}. {it}")),
-    );
+    let numbered = batch.iter().enumerate();
+    let numbered = match batch.is_empty() {
+        true => "(none)".to_owned(),
+        false => lines(numbered.map(|(at, it)| format!("{at}. {it}"))),
+    };
     let mut text = ticket;
     // Writing to a string cannot fail.
     write!(
@@ -143,5 +147,19 @@ mod tests {
         assert!(asked[0].contains("(nothing yet)") && !asked[0].contains("It is built."));
         assert!(asked[1].contains("- Choice 1") && asked[1].contains("It is built."));
         assert!(asked[1].ends_with("0. decision 220"));
+    }
+
+    #[test]
+    fn asks_about_what_the_agent_said_when_the_reader_found_nothing() {
+        for (said, asked) in [("", 0), ("The cause is a slow disk.", 1)] {
+            let model = Fake::default();
+            let material = Material {
+                tickets: &[],
+                conversation: String::new(),
+                said: said.to_owned(),
+            };
+            judge((&material, &[], &[]), &model).unwrap();
+            assert_eq!(model.0.lock().unwrap().len(), asked);
+        }
     }
 }

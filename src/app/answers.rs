@@ -21,7 +21,7 @@ impl Page {
             .gap(px(8.))
             .border_t_1()
             .border_color(tokens.line);
-        if self.desk.read(cx).sending == Some(id) {
+        if self.desk.read(cx).sending.contains(&id) {
             return Some(bar.child(div().text_color(tokens.muted).child("Telling the agent…")));
         }
         if decision.verdict.is_some() {

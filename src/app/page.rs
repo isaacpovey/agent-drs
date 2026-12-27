@@ -3,7 +3,7 @@ use agent_drs::{
     t3::ThreadId,
 };
 use gpui::{
-    AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    App, AppContext, Context, Entity, FocusHandle, InteractiveElement, IntoElement, ParentElement,
     Render, ScrollHandle, StatefulInteractiveElement, Styled, Subscription, Window, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -132,7 +132,11 @@ impl Page {
             .pieces
             .iter()
             .position(|it| Some(&it.root) == self.piece.as_ref());
-        self.pieces = desk.pieces(&filter)?;
+        self.pieces = match self.view {
+            View::Reviews(_) => desk.pieces(&filter)?,
+            // The keys must not answer a decision that is not on screen.
+            View::Settings => Vec::new(),
+        };
         let is_there = self
             .pieces
             .iter()
@@ -174,9 +178,8 @@ impl Page {
     }
 
     pub fn selected(&self) -> Option<&Decision> {
-        self.decisions
-            .iter()
-            .find(|it| Some(it.id) == self.decision)
+        let mut shown = self.shown().into_iter();
+        shown.find(|it| Some(it.id) == self.decision)
     }
 
     pub fn go_to(&mut self, view: View, cx: &mut Context<Self>) {
@@ -222,19 +225,21 @@ impl Page {
     }
 
     pub fn answer(&mut self, verdict: Verdict, cx: &mut Context<Self>) {
-        if let Some(id) = self.waiting().map(|it| it.id) {
+        if let Some(id) = self.waiting(cx).map(|it| it.id) {
             self.desk
                 .update(cx, |desk, cx| desk.decide((id, verdict), cx));
         }
     }
 
     /// The selected decision, if it still needs an answer.
-    pub fn waiting(&self) -> Option<&Decision> {
-        self.selected().filter(|it| it.verdict.is_none())
+    fn waiting(&self, cx: &App) -> Option<&Decision> {
+        let sending = &self.desk.read(cx).sending;
+        self.selected()
+            .filter(|it| it.verdict.is_none() && !sending.contains(&it.id))
     }
 
     pub fn overturn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(piece), Some(decision)) = (self.piece.clone(), self.waiting().cloned()) else {
+        let (Some(piece), Some(decision)) = (self.piece.clone(), self.waiting(cx).cloned()) else {
             return;
         };
         let note = self.note.read(cx).value();

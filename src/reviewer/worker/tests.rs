@@ -8,6 +8,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::{
     model::{Job, Model, Question},
+    replay::{Replay, Shelves},
     store::{Filter, Outcome, Show},
     text::Redactor,
 };
@@ -28,6 +29,8 @@ struct Fake {
     refuses: Option<&'static str>,
     waits_for: Option<Arc<Gate>>,
     room: Option<Room>,
+    /// Reviewing is switched off here while it answers.
+    switches_off: Mutex<Option<Store>>,
 }
 
 #[derive(Default)]
@@ -63,6 +66,9 @@ impl Model for Fake {
             .filter(|_| question.material.contains("long"))
         {
             gate.pass();
+        }
+        if let Some(store) = self.switches_off.lock().unwrap().as_ref() {
+            store.set(IS_REVIEWING, false).unwrap();
         }
         Ok(match question.job {
             Job::Read => r#"{"decisions":["Retries refunds"]}"#,
@@ -126,6 +132,26 @@ impl World {
         records
             .execute(item, params![thread, at, text.to_string()])
             .unwrap();
+    }
+
+    /// Somebody's helper that started a command just now.
+    fn add_busy_helper(&self, (helper, root): (&str, &str)) {
+        self.add(helper, 20);
+        let now = crate::t3::time_text(OffsetDateTime::now_utc()).unwrap();
+        let lineage = serde_json::json!({
+            "lineage": { "relationshipToParent": "subagent", "parentThreadId": root }
+        });
+        let file = self.home.path().join(".t3/userdata/statev2.sqlite");
+        let records = Connection::open(file).unwrap();
+        let of_root = "update orchestration_v2_projection_threads set payload_json = ?2
+                       where thread_id = ?1";
+        let row = params![helper, lineage.to_string()];
+        records.execute(of_root, row).unwrap();
+        let run = "insert into orchestration_v2_projection_runs values (?1, 'running')";
+        records.execute(run, [helper]).unwrap();
+        let step = "insert into orchestration_v2_projection_turn_items
+                    values (?1, 'run', 1, 'command_execution', 'running', ?2, '{}')";
+        records.execute(step, params![helper, now]).unwrap();
     }
 
     fn outcomes(&self) -> Vec<(String, Outcome)> {
@@ -235,4 +261,69 @@ fn waits_when_little_of_the_limit_is_left() {
         until,
     };
     assert_eq!(said.last(), Some(&held));
+}
+
+#[test]
+fn a_helper_that_still_works_keeps_the_whole_thread_waiting() {
+    let mut world = world((Fake::default(), Fake::default()));
+    world.add("root", 20);
+    world.add_busy_helper(("helper", "root"));
+    let next = world.worker.look().unwrap().unwrap();
+    assert_eq!(world.outcomes(), []);
+    let minutes = (next - OffsetDateTime::now_utc()).whole_seconds() / 60;
+    assert!((9..=10).contains(&minutes), "{minutes}");
+}
+
+#[test]
+fn switching_off_stops_what_is_still_queued() {
+    let mut world = world((Fake::default(), Fake::default()));
+    let store = Store::open(&world.home.path().join("reviews.sqlite")).unwrap();
+    world.worker.reviewer.codex = Arc::new(Fake {
+        switches_off: Mutex::new(Some(store)),
+        ..Fake::default()
+    });
+    for thread in ["1", "2", "3", "4", "5"] {
+        world.add(thread, 20);
+    }
+    assert_eq!(world.worker.look().unwrap(), None);
+    assert_eq!(world.outcomes().len(), AT_ONCE);
+}
+
+#[test]
+fn a_replay_never_sends_codex_what_it_refused_before() {
+    let world = world((Fake::default(), Fake::default()));
+    world.add("exploit", 20);
+    let asked = |codex: Fake| {
+        let store = |name| Store::open(&world.home.path().join(name)).unwrap();
+        let replay = Replay {
+            t3: T3Folder::in_home(world.home.path()),
+            reviewer: Reviewer {
+                codex: Arc::new(codex),
+                claude: Arc::new(Fake::default()),
+                redactor: Redactor::new().unwrap(),
+            },
+            from: world.worker.since,
+            to: OffsetDateTime::now_utc(),
+        };
+        let reviews = TempDir::new().unwrap();
+        let shelves = Shelves {
+            reviews: Store::open(&reviews.path().join("day.sqlite")).unwrap(),
+            own: store("reviews.sqlite"),
+        };
+        let replayed = replay.run(shelves).unwrap();
+        replayed.iter().map(|it| it.listed).sum::<usize>()
+    };
+    let refuses = Fake {
+        refuses: Some("exploit"),
+        ..Fake::default()
+    };
+    assert_eq!(asked(refuses), 1, "Claude reviews it");
+    let is_never_asked = Fake {
+        room: Some(Room::Full {
+            used: Percent(99.),
+            until: OffsetDateTime::now_utc(),
+        }),
+        ..Fake::default()
+    };
+    assert_eq!(asked(is_never_asked), 1);
 }

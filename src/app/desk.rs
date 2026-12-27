@@ -33,8 +33,8 @@ pub struct Desk {
     pub status: Status,
     /// What went wrong with the last thing a person did.
     pub problem: Option<String>,
-    /// Its message is on the way to the agent.
-    pub sending: Option<DecisionId>,
+    /// Their messages are on the way to the agent.
+    pub sending: Vec<DecisionId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,7 +70,7 @@ impl Desk {
             nudges: parts.nudges,
             status: Status::UpToDate,
             problem: None,
-            sending: None,
+            sending: Vec::new(),
         }
     }
 
@@ -153,11 +153,8 @@ impl Desk {
         (piece, decision, note): (&ThreadId, &Decision, &str),
         cx: &mut Context<Self>,
     ) {
-        if self.sending.is_some() {
-            return;
-        }
         let id = decision.id;
-        self.sending = Some(id);
+        self.sending.push(id);
         let note = note.trim().to_owned();
         let message = overturn_message(&decision.finding, &note);
         let (threads, piece) = (self.threads.clone(), piece.clone());
@@ -179,9 +176,12 @@ impl Desk {
         (decision, note, sent): (DecisionId, &str, Result<(), SendError>),
         cx: &mut Context<Self>,
     ) {
-        self.sending = None;
+        self.sending.retain(|it| *it != decision);
         if let Err(error) = sent {
-            self.problem = Some(error.to_string());
+            // The rest of the thread may have been upheld in the meantime.
+            let reopened = self.store.reopen(decision).err();
+            let problem = reopened.map_or(error.to_string(), |error| error.to_string());
+            self.problem = Some(problem);
             return cx.notify();
         }
         let note = (!note.is_empty()).then_some(note);

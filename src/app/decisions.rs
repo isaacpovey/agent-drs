@@ -99,7 +99,7 @@ impl Page {
             .gap(px(12.))
             .bg(tokens.amber_background)
             .child(div().flex_1().min_w_0().child(
-                "Codex and Claude both refused to read the latest work here. Look through the thread yourself.",
+                "Codex and Claude both refused to read some of the work here. Look through the thread yourself.",
             ))
             .child(Button::new("Got it").on_click(move |_, _, cx| {
                 desk.update(cx, |desk, cx| desk.see_refusal(&root, cx));
@@ -209,7 +209,7 @@ impl Page {
             .kind(ButtonKind::Quiet)
             .on_click(cx.listener(move |page, _, _, cx| {
                 page.lower = next;
-                cx.notify();
+                page.load(cx);
             }));
         Some(div().px(px(14.)).pt(px(12.)).flex().child(link))
     }

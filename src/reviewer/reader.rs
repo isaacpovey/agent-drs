@@ -31,11 +31,24 @@ pub fn read(segments: &[Segment], model: &dyn Model) -> Result<Vec<String>, AskE
                 let stopped = |_| Err(AskError::Failed("a reader stopped".to_owned()));
                 reader.join().unwrap_or_else(stopped)
             });
-            answers.collect::<Result<Vec<_>, _>>()
-        })?;
-        found.extend(answers.into_iter().flatten());
+            answers.collect::<Vec<_>>()
+        });
+        for answer in blocked_first(answers) {
+            found.extend(answer?);
+        }
     }
     Ok(found)
+}
+
+type Answer = Result<Vec<String>, AskError>;
+
+/// Other errors are tried again with the same provider, which must not happen after a block.
+fn blocked_first(answers: Vec<Answer>) -> Vec<Answer> {
+    let is_blocked = |answer: &Answer| matches!(answer, Err(AskError::Blocked));
+    match answers.iter().any(is_blocked) {
+        true => vec![Err(AskError::Blocked)],
+        false => answers,
+    }
 }
 
 fn read_one(segment: &Segment, model: &dyn Model) -> Result<Vec<String>, AskError> {
@@ -65,4 +78,48 @@ pub fn ask(model: &dyn Model, question: &Question<'_>) -> Result<String, AskErro
         }
     }
     answer
+}
+
+#[cfg(test)]
+mod tests {
+    use time::OffsetDateTime;
+
+    use super::*;
+    use crate::model::Room;
+
+    struct Fake;
+
+    impl Model for Fake {
+        fn ask(&self, question: &Question<'_>) -> Result<String, AskError> {
+            match question.material {
+                "refused" => Err(AskError::Blocked),
+                "offline" => Err(AskError::Failed("no connection".to_owned())),
+                text => Ok(format!(r#"{{"decisions":["{text}"]}}"#)),
+            }
+        }
+
+        fn room(&self) -> Result<Room, AskError> {
+            Ok(Room::Free)
+        }
+    }
+
+    fn read_all(texts: &[&str]) -> Result<Vec<String>, AskError> {
+        let segments = texts.iter().map(|text| Segment {
+            at: OffsetDateTime::UNIX_EPOCH,
+            text: (*text).to_owned(),
+        });
+        read(&segments.collect::<Vec<_>>(), &Fake)
+    }
+
+    #[test]
+    fn keeps_the_order() {
+        let texts = ["1", "2", "3", "4", "5", "6", "7"];
+        assert_eq!(read_all(&texts).unwrap(), texts);
+    }
+
+    #[test]
+    fn a_block_counts_more_than_another_error() {
+        let read = read_all(&["offline", "refused", "fine"]);
+        assert!(matches!(read, Err(AskError::Blocked)));
+    }
 }
