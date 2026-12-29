@@ -1,12 +1,12 @@
 use std::{
     collections::HashMap,
-    path::Path,
+    path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
     thread,
     time::Duration,
 };
 
-use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use thiserror::Error;
 use time::OffsetDateTime;
 
@@ -34,7 +34,7 @@ pub enum WorkerError {
     Store(#[from] StoreError),
     #[error(transparent)]
     Ask(#[from] AskError),
-    #[error("T3 Code's folder could not be watched")]
+    #[error("T3 Code's records could not be watched")]
     Watch(#[from] notify::Error),
     #[error("{used} of the limit is used")]
     NoRoom { used: Percent },
@@ -67,6 +67,7 @@ pub enum Status {
 /// Reviews work as it goes quiet, for as long as the app runs.
 pub struct Worker {
     pub t3: T3Folder,
+    pub watch: Watch,
     pub books: Books,
     pub reviewer: Reviewer,
     /// Work from before this is left alone.
@@ -91,21 +92,34 @@ impl Books {
     }
 }
 
-/// Keeps nudging for as long as the watcher lives.
-pub fn watch(folder: &Path, nudges: Sender<Nudge>) -> Result<RecommendedWatcher, WorkerError> {
-    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-        let is_records = event.is_ok_and(|event| {
-            let mut names = event.paths.iter().filter_map(|path| path.file_name());
-            let of_records = names.any(|name| name.to_string_lossy().starts_with("statev2.sqlite"));
-            of_records && !matches!(event.kind, EventKind::Access(_))
-        });
-        if is_records {
-            // An error means that the worker ended with the app.
-            nudges.send(Nudge::Written).unwrap_or(());
+/// Notices when T3 Code saves something.
+pub struct Watch {
+    watcher: RecommendedWatcher,
+    /// Not their folder. Everything new in it would be opened too, until macOS allows no more.
+    files: [PathBuf; 2],
+}
+
+impl Watch {
+    pub fn new(folder: &Path, nudges: Sender<Nudge>) -> Result<Self, WorkerError> {
+        let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            if event.is_ok() {
+                // An error means that the worker ended with the app.
+                nudges.send(Nudge::Written).unwrap_or(());
+            }
+        })?;
+        let files = ["statev2.sqlite", "statev2.sqlite-wal"].map(|name| folder.join(name));
+        Ok(Self { watcher, files })
+    }
+
+    /// The second file is a new one each time T3 Code starts, and is missing in between.
+    fn renew(&mut self) -> Result<(), WorkerError> {
+        for file in self.files.iter().filter(|file| file.exists()) {
+            // An error means that it was not watched.
+            self.watcher.unwatch(file).unwrap_or(());
+            self.watcher.watch(file, RecursiveMode::NonRecursive)?;
         }
-    })?;
-    watcher.watch(folder, RecursiveMode::NonRecursive)?;
-    Ok(watcher)
+        Ok(())
+    }
 }
 
 /// What a look at the records found.
@@ -156,6 +170,7 @@ impl Worker {
         if self.is_switched_off()? {
             return Ok(None);
         }
+        self.watch.renew()?;
         let found = self.find(&self.t3.records()?)?;
         let mut later = Later {
             again: found.next,

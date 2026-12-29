@@ -12,7 +12,7 @@ use time::OffsetDateTime;
 
 pub use due::{Due, MOST_WAITING, QUIET, due, reviews_between};
 pub use judge::Material;
-pub use worker::{Books, Nudge, Status, Worker, WorkerError, watch};
+pub use worker::{Books, Nudge, Status, Watch, Worker, WorkerError};
 
 use crate::{
     model::{AskError, Model, Room},

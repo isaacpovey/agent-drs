@@ -99,6 +99,7 @@ fn world((codex, claude): (Fake, Fake)) -> World {
     records.execute_batch(RECORDS).unwrap();
     let (say, statuses) = async_channel::unbounded();
     let worker = Worker {
+        watch: Watch::new(t3.path(), mpsc::channel().0).unwrap(),
         t3,
         books: Books::new(Store::open(&home.path().join("reviews.sqlite")).unwrap()),
         reviewer: Reviewer {
@@ -326,4 +327,49 @@ fn a_replay_never_sends_codex_what_it_refused_before() {
         ..Fake::default()
     };
     assert_eq!(asked(is_never_asked), 1);
+}
+
+fn open_files() -> usize {
+    std::fs::read_dir("/dev/fd").unwrap().count()
+}
+
+#[test]
+fn notices_what_t3_saves_also_after_it_restarts() {
+    let folder = TempDir::new().unwrap();
+    let start_t3 = || {
+        let records = Connection::open(folder.path().join("statev2.sqlite")).unwrap();
+        let start = "pragma journal_mode = wal; create table if not exists t (n)";
+        records.execute_batch(start).unwrap();
+        records.execute("insert into t values (0)", []).unwrap();
+        records
+    };
+    let (say, nudges) = mpsc::channel();
+    let mut watch = Watch::new(folder.path(), say).unwrap();
+    for _ in 0..2 {
+        let records = start_t3();
+        watch.renew().unwrap();
+        thread::sleep(Duration::from_millis(300));
+        while nudges.try_recv().is_ok() {}
+        records.execute("insert into t values (1)", []).unwrap();
+        let nudge = nudges.recv_timeout(Duration::from_secs(5));
+        assert_eq!(nudge, Ok(Nudge::Written));
+    }
+}
+
+#[test]
+fn opens_none_of_the_other_files_t3_makes() {
+    let folder = TempDir::new().unwrap();
+    std::fs::write(folder.path().join("statev2.sqlite"), "").unwrap();
+    let mut watch = Watch::new(folder.path(), mpsc::channel().0).unwrap();
+    watch.renew().unwrap();
+    let before = open_files();
+    for number in 0..300 {
+        let other = folder.path().join(format!("cache-{number}"));
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(other.join("page"), "").unwrap();
+        watch.renew().unwrap();
+    }
+    thread::sleep(Duration::from_millis(300));
+    // Other tests run at the same time.
+    assert!(open_files() < before + 150);
 }

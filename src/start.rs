@@ -12,13 +12,12 @@ use std::{
 use agent_drs::{
     model::{Claude, Codex, Tools},
     replay::{Replay, Shelves},
-    reviewer::{Books, Nudge, Reviewer, Status, Worker, WorkerError, watch},
+    reviewer::{Books, Nudge, Reviewer, Status, Watch, Worker, WorkerError},
     store::{APPEARANCE, CODEX_CEILING, Store, StoreError, USUAL_CODEX_CEILING},
     t3::{T3Error, T3Folder, Threads, parse_time},
     text::Redactor,
 };
 use gpui::{App, AppContext, QuitMode};
-use notify::RecommendedWatcher;
 use thiserror::Error;
 use time::{OffsetDateTime, UtcOffset};
 
@@ -71,14 +70,8 @@ pub struct Start {
 struct Running {
     parts: Parts,
     appearance: Appearance,
-    /// Nothing when no new work is reviewed.
-    reviewing: Option<Reviewing>,
-}
-
-struct Reviewing {
-    _watcher: RecommendedWatcher,
-    /// A second copy would review everything twice.
-    _lock: File,
+    /// A second copy would review everything twice. Nothing when no new work is reviewed.
+    lock: Option<File>,
 }
 
 impl Start {
@@ -159,15 +152,13 @@ impl Start {
             // Without fonts there is nothing to show it with.
             (_, Err(_)) => return cx.quit(),
         };
-        let Running {
-            parts, reviewing, ..
-        } = running;
+        let Running { parts, lock, .. } = running;
         let desk = cx.new(|cx| Desk::new(parts, cx));
         let offset = self.offset;
         app::open((desk.clone(), offset), cx);
         cx.spawn(async move |cx| {
             // Held here for as long as the app runs.
-            let _kept = reviewing;
+            let _kept = lock;
             while reopened.recv().await.is_ok() {
                 cx.update(|cx| app::open((desk.clone(), offset), cx));
             }
@@ -189,7 +180,7 @@ impl Start {
                 nudges,
                 statuses,
             },
-            reviewing: None,
+            lock: None,
         })
     }
 
@@ -204,9 +195,9 @@ impl Start {
         let codex = Arc::new(Codex::new(self.tools.clone(), ceiling(&store)?));
         let t3 = T3Folder::in_home(&self.home);
         let (nudges, nudged) = mpsc::channel::<Nudge>();
-        let watcher = watch(t3.path(), nudges.clone())?;
         let (say, statuses) = async_channel::unbounded::<Status>();
         let worker = Worker {
+            watch: Watch::new(t3.path(), nudges.clone())?,
             t3,
             since: store.review_from(OffsetDateTime::now_utc() - FIRST_REVIEW)?,
             books: Books::new(Store::open(&file)?),
@@ -223,10 +214,7 @@ impl Start {
                 nudges,
                 statuses,
             },
-            reviewing: Some(Reviewing {
-                _watcher: watcher,
-                _lock: lock,
-            }),
+            lock: Some(lock),
         })
     }
 }
