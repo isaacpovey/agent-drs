@@ -1,54 +1,72 @@
-# decision-log
+# Agent DRS
 
-A live feed of the decisions [T3 Code](https://github.com/pingdotgg/t3code) agents make that the ticket or your instructions didn't cover. It lets you check what an agent is doing while it runs, without reading the whole thread.
+A decision review system for AI coding agents. It reads what your [T3 Code](https://github.com/pingdotgg/t3code) agents did, finds the significant decisions they made without asking you, and lets you uphold or overturn each one.
 
-## Reading the feed
+The agent doing the work never decides what you see. A separate model reads the finished work, with the ticket and your messages beside it, and lists what neither of them settled: a new cron job, a changed default, a check that was skipped, a cause stated as fact.
 
-The app uses the first portrait display it finds. **Aa** cycles through three text sizes. New entries wait behind **↑ new** while you read. **Return** takes you back to your original position, even after several jumps to new entries. The top decision, scroll offset, expanded entries, filters and text size survive a restart.
+A native macOS app, built with [gpui](https://gpui.rs).
 
-- Click a summary to resolve it. Click again to reopen it. **Last checked** marks the most recently resolved entry that is still resolved.
-- **Details** expands the full reason, instruction, decision, context and alternatives without changing review status. **Resolve this & older matches** applies only to rows matching the current filters.
-- Use **Open** and **Resolved** to separate outstanding decisions from reviewed ones. Filter further by instructions, action, undo cost, checkout or thread. **Hide easy** is under **Undo cost**.
-- A decision can be within the brief, rely on an assumption, expand the brief or conflict with an instruction. The agent reports the planned action, its scope and how to reverse it. These are the agent’s assessments, not evidence that an action ran. Older entries retain their original undo cost and show **Scope unreported**.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/reviews-dark.png">
+  <img alt="A thread about refunds with six decisions, such as an hourly job added as a safety net" src="docs/reviews-light.png">
+</picture>
+
+## Reviewing
+
+Threads show up under **Reviews** once their agents have been quiet for ten minutes. Each decision is one line. Select it for what it was chosen instead of and what it means. A red dot marks the ones to stop now.
+
+| | |
+|---|---|
+| **Uphold** ⌘↵ | You are fine with it. **Uphold all** ⇧⌘↵ does the rest of the thread. |
+| **Overturn** ⌘⌫ | Sends the agent a message in its thread: undo this, or do what you wrote instead. |
+| **Umpire's call** ⌘U | It was not worth showing you. Nothing is sent. |
+| **Open thread** ⌘O | Shows the thread in T3 Code. |
+
+↑ and ↓ move between decisions. **Show smaller decisions** at the end of a thread lists the ones that scored too low. **Everything** also has what you chose yourself and what was undone later.
+
+An overturn goes to the thread you started, also when one of its helpers made the decision.
 
 ## How it works
 
-- `decision-log-mcp`: a stdio MCP server with one tool, `record_decision`. Its server instructions tell agents when they must call it. It tags each decision with the agent's T3 thread (`T3CODE_THREAD_ID`, which T3 sets on every agent process), working directory and git branch.
-- `decision-log`: a native macOS window built with [gpui](https://gpui.rs). It checks for new decisions every 750ms and shows the newest first. Click a thread id to filter to that thread. "Open thread in T3" opens `t3code://threads/<environmentId>/<threadId>`.
+1. The app watches T3 Code's database and only ever reads it.
+2. When a thread and its helpers go quiet, a small model reads each turn and writes down every decision in it.
+3. A larger model gets those, the ticket, the conversation and what it listed before. It merges them, drops the routine ones, and scores the rest from 0 to 100. From 70 they are listed.
 
-Both use one SQLite file at `~/Library/Application Support/decision-log/decisions.sqlite`. Set `DECISION_LOG_DB` to use a different file.
+| | Reads | Judges |
+|---|---|---|
+| Codex | `gpt-6-luna`, low effort | `gpt-6.2-sol`, medium effort |
+| Claude Code | Haiku 5.5 | Opus 5.6 |
 
-## Setup
+It uses the `codex` and `claude` commands with the subscriptions you are signed in to. Everything goes through Codex, except threads that its safety filter refuses. Those go to Claude. If both refuse, the thread is listed as not reviewed.
 
-Needs macOS, Xcode (for the Metal shader compiler) and a recent stable Rust.
+Reviews wait when Codex has used 90% of its week, or Claude 70% of its five hours or 85% of its week, so that your agents can go on. You can lower the limit for Codex in Settings.
 
-```bash
+It misses some. Look through a thread yourself when a mistake in it would be expensive.
+
+## What leaves your Mac
+
+Your agents' reasoning, commands, edits and messages, and the tickets they read, go to OpenAI or Anthropic. Things that look like keys, tokens and passwords are taken out first, as far as patterns can find them. Reviews are kept in `~/Library/Application Support/Agent DRS/reviews.sqlite`.
+
+## Install
+
+You need macOS 13, T3 Code, the [Codex](https://github.com/openai/codex) command signed in, Xcode for its Metal compiler, and Rust from [rustup](https://rustup.rs). The [Claude Code](https://claude.com/claude-code) command is only used for what Codex refuses.
+
+```sh
 ./build-app.sh
-open "target/release/Decision Log.app"
+open "target/release/Agent DRS.app"
 ```
 
-In T3 Code, add a stdio MCP server named `decision-log`. Its command is the absolute path to `target/release/decision-log-mcp`, with no arguments. After upgrading, newly started MCP processes advertise the new fields. Existing processes can keep writing the old format until they restart.
+The first time, it reviews the last 24 hours.
 
-Agents may treat MCP server instructions as optional, so it helps to add the rule to your `AGENTS.md` as well:
+## Trying a change on past work
 
-```markdown
-When the `record_decision` tool is available, you must call it for every decision the ticket,
-my instructions or the repo's conventions didn't already settle. Call it at the moment you
-decide, before acting on it, once per decision.
+```sh
+cargo run --release -- replay 2026-03-02T00:00:00Z 2026-03-03T00:00:00Z day.sqlite
+cargo run --release -- show day.sqlite
 ```
 
-## Limitations
+`replay` reviews what happened in that time as if the app had been running, and saves it apart from your own reviews. It uses the same subscriptions and stops at the same limits. What Codex refused before goes to Claude here too. `show` opens the result without reviewing anything new.
 
-- "Open thread" only works for threads on this machine. It reads the environment id from `~/.t3/userdata/environment-id`.
-- There is no interrupt button. T3 only offers interrupt as the `t3_thread_interrupt` tool on its `/mcp` endpoint, and that needs an MCP client credential obtained through OAuth.
+## Licence
 
-## Development
-
-```bash
-cargo test
-cargo clippy --all-targets
-```
-
-## License
-
-MIT. See [LICENSE](LICENSE).
+[GPL-3.0-or-later](LICENSE). The look and the components come from [DataWicket](https://github.com/isaacpovey/datawicket). See [NOTICE](NOTICE).

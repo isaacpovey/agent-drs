@@ -1,16 +1,52 @@
 [package]
-name = "decision-log"
+name = "agent-drs"
 version = "0.1.0"
 edition = "2024"
-description = "Live feed of the unplanned decisions T3 Code agents make"
-repository = "https://github.com/isaacpovey/decision-log"
-license = "MIT"
+description = "Shows you the significant decisions AI coding agents made without asking"
+repository = "https://github.com/isaacpovey/agent-drs"
+license = "GPL-3.0-or-later"
 publish = false
 
 [dependencies]
-anyhow = "1.0.105"
-gpui = "0.3.0"
-gpui_platform = { version = "0.3.0", features = ["font-kit"] }
-rusqlite = { version = "0.44.0", features = ["bundled"] }
-serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+async-channel = "2.5.0"
+gpui = "=0.3.0"
+gpui-component = "=1.1.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+notify = { version = "8.2.0", default-features = false, features = ["macos_kqueue"] }
+regex = "1.13.1"
+rusqlite = { version = "0.44.0", features = ["bundled", "fallible_uint"] }
+rustix = { version = "1.1.6", features = ["process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+time = { version = "0.3", features = ["formatting", "local-offset", "macros", "parsing"] }
+wait-timeout = "0.2.1"
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", features = ["test-support"] }
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+as_conversions = "deny"
+allow_attributes = "deny"
+await_holding_lock = "deny"
+dbg_macro = "deny"
+excessive_nesting = "deny"
+expect_used = "deny"
+fn_params_excessive_bools = "deny"
+let_underscore_must_use = "deny"
+manual_let_else = "deny"
+map_err_ignore = "deny"
+match_wildcard_for_single_variants = "deny"
+needless_pass_by_value = "deny"
+panic = "deny"
+redundant_clone = "deny"
+todo = "deny"
+too_many_lines = "deny"
+unwrap_used = "deny"
+wildcard_enum_match_arm = "deny"
